@@ -1,0 +1,73 @@
+# Grafana Alloy — DaemonSet values (example / template)
+# One Alloy pod per node; collects from cAdvisor, node-exporter, kubelet, Faro frontend ingress.
+# Replace EXAMPLE-* placeholders before applying.
+
+controller:
+  type: daemonset
+
+alloy:
+  # Reference your air-gapped image registry, not docker.io / quay.io
+  image:
+    registry: registry.example.internal
+    repository: grafana/alloy
+    tag: v1.4.0
+
+  # Mount EFS RWX so WAL survives pod rescheduling across nodes
+  storagePath: /var/lib/alloy
+  mounts:
+    extra:
+      - name: alloy-wal
+        mountPath: /var/lib/alloy
+        readOnly: false
+
+  # Faro receiver — frontend RUM ingress from Angular Faro SDK
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+    - name: faro
+      port: 12347
+      targetPort: 12347
+
+  # Pipeline config sourced from ConfigMap (see alloy-config.alloy.example)
+  configMap:
+    create: true
+    name: alloy-pipeline
+
+  # Resources sized for ~50 nodes; tune per cluster
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+
+  # ServiceAccount + Vault auth role — must match Vault role binding
+  serviceAccount:
+    create: true
+    name: alloy
+    annotations:
+      vault.hashicorp.com/role: alloy-collector
+
+extraEnv:
+  - name: PROMETHEUS_REMOTE_WRITE_URL
+    value: http://prometheus.observability.svc.cluster.local:9090/api/v1/write
+  - name: LOKI_PUSH_URL
+    value: http://loki.observability.svc.cluster.local:3100/loki/api/v1/push
+  - name: TEMPO_OTLP_URL
+    value: http://tempo.observability.svc.cluster.local:4317
+
+# DaemonSet tolerations — Alloy must run on every node, including tainted ones
+controller:
+  tolerations:
+    - operator: Exists
+      effect: NoSchedule
+
+# PodDisruptionBudget — ensure at least 1 collector running during cluster upgrades
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

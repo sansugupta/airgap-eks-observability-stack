@@ -1,0 +1,80 @@
+# Dual-ALB pattern — application traffic and telemetry traffic on
+# physically separate AWS Application Load Balancers.
+#
+# The two Ingress objects use DIFFERENT alb.ingress.kubernetes.io/group.name
+# annotations, which tells the AWS Load Balancer Controller to provision
+# separate ALBs. A bad observability rollout cannot affect application
+# listener rules.
+
+---
+# Application ALB — serves the Angular SPA + API
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app-ingress
+  namespace: app
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/group.name: app-alb        # <-- distinct group
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws-us-gov:acm:us-gov-west-1:EXAMPLE_ACCOUNT_ID:certificate/EXAMPLE-CERT-ID
+spec:
+  rules:
+    - host: app.internal.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: angular-frontend
+                port:
+                  number: 80
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend-api
+                port:
+                  number: 8080
+
+---
+# Observability ALB — serves Grafana + Faro receiver ONLY
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: observability-ingress
+  namespace: observability
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/group.name: observability-alb   # <-- distinct group
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws-us-gov:acm:us-gov-west-1:EXAMPLE_ACCOUNT_ID:certificate/EXAMPLE-CERT-ID
+spec:
+  rules:
+    - host: grafana.internal.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana
+                port:
+                  number: 3000
+    - host: faro.internal.example
+      http:
+        paths:
+          - path: /collect
+            pathType: Prefix
+            backend:
+              service:
+                name: alloy
+                port:
+                  number: 12347
